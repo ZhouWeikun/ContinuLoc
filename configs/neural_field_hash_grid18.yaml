@@ -23,9 +23,8 @@ grid: # Feature grid, the backbone of the neural field
   feature_bias:  0.0
   feature_dim: 256
   num_lods: 4
-  # Zurich and VisLoc experiments used both 18- and 19-bit grids; the default here is 19.
-  # Reproduction, resumption, and model loading must match the original training bit width.
-  codebook_bitwidth: 19 # hash table size=2^codebook_bitwidth
+  #wingtra with low_res config:
+  codebook_bitwidth: 18 # hash table size=2^codebook_bitwidth
   min_grid_res: 32
   max_grid_res: 256
 
@@ -54,7 +53,7 @@ tracer: # A tracer for intersecting rays with the blas, generating samples along
 
 dataset:  # Train & validation dataset
   constructor: 'NeRFSyntheticDataset'
-  dataset_path: '/home/data/zwk/dataset_Synthetic_NeRF/Lego'
+  dataset_path: '../dataset_Synthetic_NeRF/Lego'
   split: 'train'      # Which subset of the dataset to use for training
   bg_color: [ 0.0, 0.0, 0.0 ]
   mip: 0              # If provided, will rescale images by 2**mip. Useful when large images are loaded.

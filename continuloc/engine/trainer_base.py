@@ -163,6 +163,7 @@ class BaseTrainer:
                 split_train_ratio=opt.split_train_ratio,
                 split_mode=opt.split_mode,
                 split_source=getattr(opt, "split_source", DEFAULT_SPLIT_SOURCE),
+                split_profile=getattr(opt, "split_profile", None),
                 p_split_json=scene.get('p_split_json'),
                 enable_edge_filter=getattr(opt, 'enable_edge_filter', True),
                 geo_rc_epsg_code=scene.get('geo_rc_epsg_code'),
@@ -170,6 +171,8 @@ class BaseTrainer:
                 device=sat_device,
                 enable_scale_filter=getattr(opt, "enable_scale_filter", False),
                 scale_filter_mode=getattr(opt, "scale_filter_mode", None),
+                filter_scale_before_edge=getattr(opt, "filter_scale_before_edge", None),
+                percentile_before_edge_filter=getattr(opt, "percentile_before_edge_filter", None),
                 sat_scale_sampling_mode=getattr(opt, "sat_scale_sampling_mode", "empirical"),
                 sat_scale_jitter_enabled=getattr(opt, "sat_scale_jitter_enabled", True),
                 sat_scale_jitter_half_span_ratio=getattr(opt, "sat_scale_jitter_half_span_ratio", 0.05),
@@ -195,6 +198,7 @@ class BaseTrainer:
                 split_val_ratio=getattr(opt, "split_val_ratio", 0.0),
                 split_mode=opt.split_mode,
                 split_source=getattr(opt, "split_source", DEFAULT_SPLIT_SOURCE),
+                split_profile=getattr(opt, "split_profile", None),
                 p_split_json=scene.get('p_split_json'),
                 enable_edge_filter=getattr(opt, 'enable_edge_filter', True),
             )
@@ -215,6 +219,7 @@ class BaseTrainer:
                 split_val_ratio=getattr(opt, "split_val_ratio", 0.0),
                 split_mode=opt.split_mode,
                 split_source=getattr(opt, "split_source", DEFAULT_SPLIT_SOURCE),
+                split_profile=getattr(opt, "split_profile", None),
                 p_split_json=scene.get('p_split_json'),
                 enable_edge_filter=getattr(opt, 'enable_edge_filter', True),
             )

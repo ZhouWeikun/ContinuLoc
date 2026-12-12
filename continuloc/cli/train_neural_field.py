@@ -23,7 +23,7 @@ def main(default_yaml="configs/neural_field_continuscenes.yaml"):
     sys.argv = [sys.argv[0]] + remaining_argv
     from continuloc.config.parser import get_parse
 
-    opt = get_parse()
+    opt = get_parse(stage2=True)
     if args.exp_name_override:
         opt.exp_name = args.exp_name_override
     scenes = getattr(opt, "scenes_setting", {}).get("scenes", [])

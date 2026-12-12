@@ -37,19 +37,18 @@ python experiments/eval_pose_inference/run.py \
   --config /path/to/ContinuLoc-models/paper_reproduction_bundle/run.yaml --dry-run
 ```
 
-Remove `--dry-run` to run inference. Set `eval_n_samples: 1` for a single-query
-check or `null` for full evaluation. Adjust `hardware` and `output_dir` in
-`run.yaml` as needed.
+Remove `--dry-run` to evaluate the full test set. Adjust `hardware` and `output_dir` in `run.yaml` as needed.
 
 The default evaluates VisLoc 03 using the interval split and MAD scale filtering.
 For another scene, download its data and weights and select the matching experiment
-and scene in `run.yaml`. The bundle supplies the frozen evaluation split, model
-settings, and thresholds.
+and scene in `run.yaml`. The bundle supplies the frozen evaluation split, model structure and weights.
 
 | Experiment | Scenes |
 |---|---|
 | `visloc_interval_train80_mad` | `visloc_03`, `visloc_04` |
 | `wingtra_interval_train90_mad` | `zurich`, `zuchwil` |
+
+For the historical Wingtra interval evaluation, add `split_dir: splits_wingtra_oldVersion` and `split_profile: april_2026_scale120m` together to the bundle entry. The directory is relative to `manifest_dir`. Omit both fields for MAD. See the [Table 3 workflow](../../README.md#reproduce-table-3-on-zurich-and-zuchwil).
 
 ## Evaluate your own trained field
 
@@ -77,9 +76,8 @@ Batch entries execute sequentially and stop on failure. Use `--base-yaml` and `-
 - `hds_stage3_*`: local CMA refinement.
 - `hds_stage1_gallery_feature_source`: descriptors from the neural field (`ingp`) or visual encoder (`visual_encoder`) for initial search.
 - `hds_scale_select_scope`: per-anchor scale estimation or query-level `global_pose_max` selection.
-- `hds_eval_n_samples`: query limit; `null` evaluates all available queries.
 
-These stage numbers refer to the three search steps, not the encoder/field/inference training workflow. Use the bundle's complete settings for its pretrained models. Evaluation thresholds are supplied separately from search parameters and are recorded with each run.
+These stage numbers refer to the three search steps, not the encoder/field/inference training workflow. Both launch paths use the [shared Wingtra search parameters](../../configs/pose_inference.yaml) and [scene-specific evaluation thresholds](../../configs/pose_inference_recall_thresholds.yaml) from this repository. The run directory records the resulting values.
 
 ## Results
 
@@ -87,4 +85,4 @@ Each result directory contains progressive recall and error statistics (`stage3_
 
 Bundle runs write beneath the entry's `output_dir`. Other runs default to `gen_fm_exps/inference_stage3/<run_id>/`. Logs are also saved under `gen_fm_exps/logs/inference_stage3/<run_id>/`. Run identifiers include a timestamp.
 
-Reports distinguish validation and test members when present. Compare results using matching splits, query counts, and evaluation thresholds; a limited-query check is not a full-test result. Coordinate error units depend on the scene's coordinate system.
+Reports distinguish validation and test members when present. Compare results using matching splits, query counts, and evaluation thresholds. Coordinate error units depend on the scene's coordinate system.

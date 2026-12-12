@@ -22,16 +22,17 @@ data_setting:
   n_rand2sample_per_pos: 256
   sat_as_query: false
   split_source: json # generated | json
+  split_profile: null
   # JSON fixes split ratios per scene: VisLoc 80/20 and Zurich/Zuchwil 90/10.
   split_mode: segment
   split_train_ratio: 0.8
   split_val_ratio: 0.0
   # Apply to all selected scenes: none disables filtering; mad uses per-scene thresholds.
-  enable_edge_filter: true  # Select quality_edge in JSON; false selects quality.
-  scale_filter_mode: none  # With edge filtering enabled, mad selects quality_edge_scale.
+  enable_edge_filter: true
+  scale_filter_mode: mad  # Selects quality_edge_scale from the standard JSON.
 scenes_setting:
   dataset_name: continu_scenes
-  manifest_dir: /home/data/zwk/dataset_ContinuScenes
+  manifest_dir: ../dataset_ContinuScenes
   selected_scene_names: [visloc_01, visloc_02, visloc_03, visloc_04, visloc_05, visloc_06, visloc_08, visloc_09, visloc_10, visloc_11, zurich, zuchwil]
   sampling_strategy: weighted
 hardware_setting:

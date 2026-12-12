@@ -22,6 +22,7 @@ preload_conda_libstdcpp()
 import pandas as pd
 
 from continuloc.config.parser import _expand_selected_scene_config
+from continuloc.config.data import resolve_filter_scale_before_edge
 from continuloc.datasets.uav_satellite import (
     SatDataset,
     UAVDataset,
@@ -38,6 +39,7 @@ def _load_yaml_config(yaml_path):
         scenes_setting = _expand_selected_scene_config(scenes_setting)
 
     data_setting = config.get("data_setting", {})
+    scale_filter_mode = data_setting.get("scale_filter_mode")
     split_train_ratio = float(data_setting.get("split_train_ratio", 0.9))
     split_mode = str(data_setting.get("split_mode", "segment")).strip().lower()
     imgsize2net = int(data_setting.get("imgsize2net", 224))
@@ -51,7 +53,11 @@ def _load_yaml_config(yaml_path):
         "split_train_ratio": split_train_ratio,
         "split_val_ratio": float(data_setting.get("split_val_ratio", 0.0)),
         "split_mode": split_mode,
-        "scale_filter_mode": data_setting.get("scale_filter_mode"),
+        "scale_filter_mode": scale_filter_mode,
+        "filter_scale_before_edge": resolve_filter_scale_before_edge(
+            scale_filter_mode, data_setting.get("filter_scale_before_edge"),
+            percentile_before_edge_filter=data_setting.get("percentile_before_edge_filter")),
+        "enable_edge_filter": data_setting.get("enable_edge_filter", True),
         "enable_scale_filter": data_setting.get("enable_scale_filter", False),
         "imgsize2net": imgsize2net,
         "dataset_name": dataset_name,
@@ -105,6 +111,8 @@ def _process_scene(config_info, scene):
             split_train_ratio=split_train_ratio,
             split_mode=split_mode,
             scale_filter_mode=config_info.get("scale_filter_mode"),
+            filter_scale_before_edge=config_info["filter_scale_before_edge"],
+            enable_edge_filter=config_info["enable_edge_filter"],
             enable_scale_filter=config_info.get("enable_scale_filter", False),
             name=scene_name,
             device="cpu",

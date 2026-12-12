@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from continuloc.config.inference import ROOT, resolve_search_settings
 from continuloc.config.parser import _expand_selected_scene_config
 
 
@@ -50,7 +51,7 @@ def expand_bundle(entry_path):
     entry_path = Path(entry_path).resolve()
     entry = yaml.safe_load(entry_path.read_text())
     entry_keys = {'bundle', 'model_dir', 'manifest_dir', 'output_dir', 'experiments',
-                  'scenes', 'hardware', 'eval_n_samples'}
+                  'scenes', 'hardware', 'eval_n_samples', 'split_dir', 'split_profile'}
     if not isinstance(entry, dict):
         raise ValueError('Bundle entry must be a YAML mapping')
     unknown = entry.keys() - entry_keys
@@ -72,12 +73,20 @@ def expand_bundle(entry_path):
     model_dir = _local(entry_path.parent, entry['model_dir'])
     output = _local(entry_path.parent, entry['output_dir'])
     manifest_dir = _local(entry_path.parent, entry['manifest_dir'])
+    override_split = 'split_dir' in entry or 'split_profile' in entry
+    if override_split:
+        if not all(isinstance(entry.get(k), str) and entry[k].strip()
+                   for k in ('split_dir', 'split_profile')):
+            raise ValueError('Provide split_dir and split_profile together as nonempty strings')
+        split_dir = _relative(manifest_dir, entry['split_dir'])
     hardware = entry.get('hardware') or {}
     if hardware.keys() - {'gpu_ids', 'num_worker', 'satmaps_on_cpu'}:
         raise ValueError('hardware supports gpu_ids, num_worker and satmaps_on_cpu')
     limit = entry.get('eval_n_samples')
     if limit is not None and (type(limit) is not int or limit <= 0):
         raise ValueError('eval_n_samples must be null or a positive integer')
+    defaults_path = ROOT / 'configs/pose_inference.yaml'
+    defaults = yaml.safe_load(defaults_path.read_text())
     pending = []
     ids = set()
     for group in groups:
@@ -89,11 +98,27 @@ def expand_bundle(entry_path):
             if case_id in ids or '/' in case_id or '\\' in case_id or case_id in ('.', '..'):
                 raise ValueError(f'Invalid or duplicate case ID: {case_id}')
             ids.add(case_id)
-            config = yaml.safe_load(_relative(root, case['config']).read_text())
+            model_path = _relative(root, case['config'])
+            model = yaml.safe_load(model_path.read_text())
+            # Older bundles also contain search settings. Only import model and data fields.
+            config = copy.deepcopy(defaults)
+            for section in ('network_setting', 'data_setting'):
+                config[section] = model[section]
+            resolve_search_settings(config['inference_setting'], scene_name)
             settings = dict(manifest_dir=str(manifest_dir), selected_scene_name=scene_name)
             # Resolve metadata without consulting the dataset's current split files.
             scene = _expand_selected_scene_config(settings)['scenes'][0]
-            split = json.loads(_relative(root, case['split']).read_text())
+            if override_split:
+                split_path = split_dir / f'{scene_name}.json'
+                config['data_setting']['split_profile'] = entry['split_profile']
+                case_id += '_dataset_split'
+            else:
+                split_path = _relative(root, case['split'])
+            split = json.loads(split_path.read_text())
+            if override_split:
+                profile = split.get('profiles', {}).get(entry['split_profile'], {})
+                if config['data_setting']['split_mode'] not in profile.get('protocols', {}):
+                    raise ValueError(f'Requested split profile or protocol missing in {split_path}')
             contract = json.loads(_relative(root, case['contract']).read_text())
             if split.get('scene') != scene_name or contract['scene'] != scene_name:
                 raise ValueError(f'Bundle scene mismatch: {case_id}')
@@ -112,14 +137,19 @@ def expand_bundle(entry_path):
                     raise FileNotFoundError(path)
                 exp[f'load_{stage}_ckpt'] = str(path)
             config['network_setting']['p_grid_config_yaml'] = str(_relative(root, case['grid']))
-            exp['stage3_recall_cfg_yaml'] = str(_relative(root, case['thresholds']))
+            # Published models carry both checkpoints directly, without training opts.
+            exp.update(inherit_stage1_fm_stage2=False, inherit_stage2_yaml='',
+                       selected_scene_name=scene_name, inherit_stage1_yaml='')
             config['scenes_setting'] = settings
             config['hardware_setting'].update(hardware)
-            config['inference_setting']['hds_eval_n_samples'] = limit
+            if limit is not None:
+                config['inference_setting']['hds_eval_n_samples'] = limit
             provenance = dict(entry=str(entry_path), entry_sha256=sha256(entry_path),
                               bundle=str(bundle_path), bundle_sha256=sha256(bundle_path),
-                              case=case_id, frozen_split=str(_relative(root, case['split'])),
-                              frozen_split_sha256=sha256(_relative(root, case['split'])),
+                              search_defaults=str(defaults_path), search_defaults_sha256=sha256(defaults_path),
+                              model_config_sha256=sha256(model_path),
+                              case=case_id, frozen_split=str(split_path),
+                              frozen_split_sha256=sha256(split_path),
                               contract_sha256=sha256(_relative(root, case['contract'])))
             pending.append((case_id, config, split, provenance))
     if not pending:

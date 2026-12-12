@@ -43,16 +43,12 @@ hardware_setting:
   # Keep satellite maps on the CPU to reduce initial GPU memory use.
   satmaps_on_cpu: true
 scenes_setting:
-  manifest_dir: /home/data/zwk/dataset_ContinuScenes
-data_setting:
-  split_source: json
-  split_val_ratio: 0.0
-  enable_edge_filter: true
-  scale_filter_mode: none
+  manifest_dir: ../dataset_ContinuScenes
 network_setting:
   # Null loads the checkpoint's matching grid structure from Stage 2 opts.
   p_grid_config_yaml: null
 inference_setting:
+  # All scenes use the Wingtra Table 3 search settings.
   # Stage 1 coarse search: spatial stride is approximately crop size * (1 - overlap); overlap is in [0, 1).
   hds_stage1_overlap: 0.0
   # Rotation bins cover 360 degrees; scale bins are separate. Spatial counts depend on scene/overlap.
@@ -84,8 +80,9 @@ inference_setting:
   hds_stage2_particles_m: 8
   # Round t uses local radius coefficient eta * alpha^t, starting at t=0.
   # The coefficient scales coarse-grid half-widths in normalized search space, not meters.
-  hds_stage2_initial_radius_eta: 1.1
-  hds_stage2_radius_decay_alpha: 0.5
+  # Wingtra Table 3 uses radius coefficients 1.05 and 0.50.
+  hds_stage2_initial_radius_eta: 1.05
+  hds_stage2_radius_decay_alpha: 0.47619047619047616
   # Aggregate the top rho fraction of particles each round to update the candidate center.
   hds_stage2_elite_ratio_rho: 0.125
   # Candidate-cloud survival fractions by round; repeat the last entry if the list is shorter.
@@ -100,7 +97,7 @@ inference_setting:
   hds_stage3_cma_variant: Sep-CMA
   # Initial CMA sigma = this factor * final Stage 2 radius coefficient * 2 / max(spatial rows, columns).
   # This is an optimization step size in normalized coordinates, not meters or an evaluation threshold.
-  hds_stage3_cma_sigma_factor: 1.1
+  hds_stage3_cma_sigma_factor: 0.125
   # CMA population per candidate/generation, maximum generations, and no-improvement stopping patience.
   hds_stage3_cma_popsize: 32
   hds_stage3_cma_iters: 12
@@ -108,9 +105,10 @@ inference_setting:
   # False optimizes only position and rotation, holding the incoming candidate scale fixed.
   hds_stage3_optimize_scale: false
   # Forward scoring chunk size; smaller chunks usually reduce peak GPU memory but take longer.
-  hds_score_chunk_size: 32768
-  # Null evaluates all queries; a positive integer selects the first N in loading order for quick checks.
-  hds_eval_n_samples: null
+  # An integer overrides the per-scene defaults for all scenes.
+  hds_score_chunk_size:
+    default: 32768
+    zuchwil: 16384
   # Coarse-anchor scale selection: log_expectation averages log scale with probability weights;
   # argmax selects the strongest discrete scale. Neither changes coarse-grid scale sampling.
   hds_scale_select_mode: log_expectation

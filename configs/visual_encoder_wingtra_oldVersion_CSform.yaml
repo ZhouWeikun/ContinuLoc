@@ -1,0 +1,14 @@
+# Historical Table 3 Stage 1 training on the reconstructed April split.
+p_yaml: configs/visual_encoder_continuscenes.yaml
+exp_setting:
+  exp_name: stage1_wingtra_april120m_interval91
+data_setting:
+  split_profile: april_2026_scale120m
+  split_mode: interval
+  split_train_ratio: 0.9
+scenes_setting:
+  split_dir: splits_wingtra_oldVersion
+  selected_scene_names: [zurich, zuchwil]
+learning_setting:
+  # The published encoder was selected at epoch004 from this training schedule.
+  num_epochs: 100

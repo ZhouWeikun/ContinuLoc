@@ -2,6 +2,8 @@
 import copy
 from pathlib import Path
 import yaml
+
+from continuloc.config.yaml_defaults import with_base_defaults
 ROOT = Path(__file__).resolve().parents[2]
 
 def build_configs(base, text):
@@ -35,6 +37,8 @@ def build_configs(base, text):
             if not base_path.is_absolute():
                 base_path = ROOT / base_path
             experiment_base = yaml.safe_load(base_path.read_text())
+        if isinstance(experiment_base, dict):
+            experiment_base = with_base_defaults(experiment_base)
         if not isinstance(experiment_base, dict) or not isinstance(experiment_base.get('exp_setting'), dict):
             raise ValueError(f'{name}: base YAML must contain an exp_setting mapping')
         config = copy.deepcopy(experiment_base)

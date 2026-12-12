@@ -27,6 +27,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from continuloc.config.inference import resolve_search_settings
 from continuloc.config.parser import _expand_selected_scene_config, get_parse, print_config_summary
 from continuloc.evaluation.pose_metrics import compute_progressive_topk_acc_from_coords
 from continuloc.engine.neural_field_trainer import MinimalStage2INGPTrainer
@@ -84,7 +85,9 @@ class MinimalStage3INGPInferencer(MinimalStage2INGPTrainer):
         if opt is None:
             opt = get_parse(print_summary=False)
         opt = util_apply_inherit_stage2_yaml(opt)
-        opt.scenes_setting = _expand_selected_scene_config(getattr(opt, "scenes_setting", None))
+        opt.scenes_setting = _expand_selected_scene_config(
+            getattr(opt, "scenes_setting", None), require_splits=opt.split_source == "json")
+        resolve_search_settings(vars(opt), opt.scenes_setting['scenes'][0]['name'])
         if should_print_final_config:
             print_config_summary(opt, header="最终生效配置:")
 

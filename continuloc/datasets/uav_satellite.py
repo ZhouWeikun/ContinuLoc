@@ -28,6 +28,7 @@ import  torchvision.transforms as T
 from continuloc.geometry.image_transforms import mk_pil_transform,mk_tensor_transform
 from continuloc.geometry.parameterized_transforms import mk_pil_transform_with_params, apply_augment_to_coords
 from continuloc.geometry.batch_rotation import batch_rotate_images_per_sample
+from continuloc.config.data import resolve_filter_scale_before_edge
 
 
 # ------------------------------------------------------------------
@@ -268,13 +269,13 @@ def _filter_scale_samples(heights, corrected, geo_res_m, dataset_name,
 
 def _resolve_json_sample_selection(df, split_mode, geo_res_m, scene_name,
                                    scale_ref_m, enable_scale_filter, scale_filter_mode,
-                                   p_split_json, p_uav_geocsv, enable_edge_filter):
+                                   p_split_json, p_uav_geocsv, enable_edge_filter, split_profile):
     """Select a frozen filter profile and its labels without rerunning filters."""
     from continuloc.datasets.fixed_splits import read_fixed_split
-    if scale_filter_mode is None and enable_scale_filter:
+    if split_profile is None and scale_filter_mode is None and enable_scale_filter:
         raise ValueError('Fixed JSON requires explicit scale_filter_mode')
     split_info = read_fixed_split(df, p_split_json, p_uav_geocsv, scene_name, split_mode,
-                                  enable_edge_filter, scale_filter_mode)
+                                  enable_edge_filter, scale_filter_mode, split_profile)
     reference = split_info['scale_ref_m']
     if scale_ref_m is not None and not np.isclose(scale_ref_m, reference):
         raise ValueError('scale_ref_m does not match the fixed JSON profile')
@@ -285,7 +286,7 @@ def _resolve_json_sample_selection(df, split_mode, geo_res_m, scene_name,
 
 
 def _satellite_edge_mask(df, baseline, context):
-    """Existing conservative edge rule, evaluated before optional scale rejection."""
+    """Apply the conservative satellite margin to the supplied sample set."""
     from continuloc.datasets.transform_raster_rcs import georc_to_raster_rc
     epsg = getattr(context, 'geo_rc_epsg_code', None)
     if epsg is None:
@@ -318,10 +319,13 @@ def _satellite_edge_mask(df, baseline, context):
 def _resolve_sample_selection(df, split_mode, train_ratio, geo_res_m, dataset_name,
                               scale_ref_m=None, enable_scale_filter=False, split_source="generated",
                               scale_filter_mode=None, p_split_json=None, p_uav_geocsv=None,
-                              enable_edge_filter=True, sat_sampling_context=None):
-    """JSON selects stored labels; generated applies quality -> edges -> scales -> split."""
+                              enable_edge_filter=True, sat_sampling_context=None,
+                              filter_scale_before_edge=False, split_profile=None):
+    """Select frozen labels or filter samples before generating the split."""
     if not isinstance(enable_edge_filter, (bool, np.bool_)):
         raise ValueError('enable_edge_filter must be a boolean')
+    if not isinstance(filter_scale_before_edge, (bool, np.bool_)):
+        raise ValueError('filter_scale_before_edge must be a boolean')
     if not isinstance(enable_scale_filter, (bool, np.bool_)):
         raise ValueError("enable_scale_filter must be a boolean.")
     if scale_filter_mode is not None and scale_filter_mode not in {"none", "percentile", "mad"}:
@@ -329,7 +333,9 @@ def _resolve_sample_selection(df, split_mode, train_ratio, geo_res_m, dataset_na
     if split_source == 'json':
         return _resolve_json_sample_selection(
             df, split_mode, geo_res_m, dataset_name, scale_ref_m,
-            enable_scale_filter, scale_filter_mode, p_split_json, p_uav_geocsv, enable_edge_filter)
+            enable_scale_filter, scale_filter_mode, p_split_json, p_uav_geocsv, enable_edge_filter, split_profile)
+    if split_profile is not None:
+        raise ValueError('split_profile requires split_source=json')
     heights = np.asarray(df['h_cover_m'], dtype=float)
     corrected_raw = _series_to_bool_numpy(df['aff2d_corrected'])
     if 'manual_filter_reason' in df.columns:
@@ -340,17 +346,25 @@ def _resolve_sample_selection(df, split_mode, train_ratio, geo_res_m, dataset_na
     # A recorded manual rejection is authoritative even if aff2d_corrected was
     # not updated in the same CSV edit.
     corrected = corrected_raw & ~manual_filter_mask
-    baseline = corrected.copy()
+    edge_mask = corrected
     edge_geometry = None
-    if split_source == 'generated' and sat_sampling_context is not None:
+    generated_with_geometry = split_source == 'generated' and sat_sampling_context is not None
+    apply_edge_filter = generated_with_geometry and enable_edge_filter
+    apply_scale_filter = (scale_filter_mode in {'percentile', 'mad'}
+                          or (scale_filter_mode is None and enable_scale_filter))
+    scale_first = apply_edge_filter and apply_scale_filter and filter_scale_before_edge
+    if generated_with_geometry:
         # A mandatory numeric check protects geometry calculations; it does not select rows.
         _check_scale_values(heights, corrected)
         scale_ref_m = _compute_scale_ref_from_mask(heights, corrected, corrected, scale_ref_m)
-        if enable_edge_filter:
-            baseline, edge_geometry = _satellite_edge_mask(df, corrected, sat_sampling_context)
-    valid_mask, scale_ref_m, diagnostics = _filter_scale_samples(
-        heights, baseline, geo_res_m, dataset_name, scale_ref_m,
+    if apply_edge_filter and not scale_first:
+        edge_mask, edge_geometry = _satellite_edge_mask(df, corrected, sat_sampling_context)
+    scale_mask, scale_ref_m, diagnostics = _filter_scale_samples(
+        heights, edge_mask, geo_res_m, dataset_name, scale_ref_m,
         enable_scale_filter, scale_filter_mode)
+    if scale_first:
+        edge_mask, edge_geometry = _satellite_edge_mask(df, scale_mask, sat_sampling_context)
+    valid_mask = edge_mask if scale_first else scale_mask
     if split_source not in {"generated", "csv"}:
         raise ValueError("split_source must be generated, csv, or json")
     if split_source == "csv":
@@ -381,8 +395,11 @@ def _resolve_sample_selection(df, split_mode, train_ratio, geo_res_m, dataset_na
         "manual_filter_mask": manual_filter_mask,
         "split_info": split_info,
         "quality_mask": corrected,
-        "edge_mask": baseline,
+        "edge_mask": edge_mask,
         "edge_geometry": edge_geometry,
+        # Historical Wingtra defines satellite sampling from the percentile pool
+        # before removing UAV centers outside the resulting satellite margins.
+        "sampling_scale_mask": scale_mask if scale_first and scale_filter_mode == 'percentile' else selected_mask,
     }
 
 
@@ -520,6 +537,10 @@ class SatDataset(object):
                  load_satmaps=True,
                  enable_edge_filter=True,
                  geo_rc_epsg_code=None,
+                 percentile_before_edge_filter=None,
+                 *,
+                 filter_scale_before_edge=None,
+                 split_profile=None,
                  **kwargs,
                  ):
         # config device for cached tensors
@@ -532,8 +553,8 @@ class SatDataset(object):
             raise ValueError('enable_edge_filter must be a boolean')
         if split_source == 'json':
             from continuloc.datasets.fixed_splits import validate_fixed_metadata, select_filter_profile
-            select_filter_profile(enable_edge_filter, scale_filter_mode)
-            validate_fixed_metadata(p_split_json, 'satellite', p_satinfo_json, enable_edge_filter)
+            select_filter_profile(enable_edge_filter, scale_filter_mode, split_profile)
+            validate_fixed_metadata(p_split_json, 'satellite', p_satinfo_json, enable_edge_filter or split_profile is not None)
         self.global_negative_sampling_grid = global_negative_sampling_grid
         self.p_satinfo_json = p_satinfo_json
         self.name = name if name is not None else os.path.splitext(os.path.basename(p_satinfo_json))[0]
@@ -583,12 +604,20 @@ class SatDataset(object):
         df = pd.read_csv(p_uav_geocsv)
         self.enable_scale_filter = enable_scale_filter
         self.scale_filter_mode = scale_filter_mode
+        if isinstance(percentile_before_edge_filter, np.bool_):
+            percentile_before_edge_filter = bool(percentile_before_edge_filter)
+        if isinstance(filter_scale_before_edge, np.bool_):
+            filter_scale_before_edge = bool(filter_scale_before_edge)
+        filter_scale_before_edge = resolve_filter_scale_before_edge(
+            scale_filter_mode, filter_scale_before_edge,
+            percentile_before_edge_filter=percentile_before_edge_filter)
         selection = _resolve_sample_selection(
             df, self.split_mode, self.split_train_ratio, self.geo_res_m, self.name,
             scale_ref_m=scale_ref_m, enable_scale_filter=self.enable_scale_filter,
             split_source=split_source, scale_filter_mode=self.scale_filter_mode,
-            p_split_json=p_split_json, p_uav_geocsv=p_uav_geocsv,
-            enable_edge_filter=enable_edge_filter, sat_sampling_context=self)
+            p_split_json=p_split_json, p_uav_geocsv=p_uav_geocsv, split_profile=split_profile,
+            enable_edge_filter=enable_edge_filter, sat_sampling_context=self,
+            filter_scale_before_edge=filter_scale_before_edge)
         self.sample_selection = selection
         split_info = selection["split_info"]
         self.split_train_ratio = float(split_info.get('train_ratio', self.split_train_ratio))
@@ -611,14 +640,15 @@ class SatDataset(object):
               f"reference={self.scale_ref_m:.1f} m, split={self.split_source}.")
 
         # config the satimgsize2crop
-        self.satimgsize_correspond2uav_list = uav_h_cover_m[scale_mask] / self.geo_res_m
+        sampling_heights = uav_h_cover_m[selection.get("sampling_scale_mask", scale_mask)]
+        self.satimgsize_correspond2uav_list = sampling_heights / self.geo_res_m
         self.satimgsize2crop_mean = self.satimgsize_correspond2uav_list.mean()
         self.satimgsize2crop_mean_int = int(np.ceil(self.satimgsize2crop_mean))
         self.satimgsize2crop_boundary = np.array(
             [self.satimgsize_correspond2uav_list.min(), self.satimgsize_correspond2uav_list.max()])
         self.satimgsize_scale_to_ref_m_boundary = self.satimgsize2crop_boundary*self.geo_res_m/self.scale_ref_m
         self.satimgsize_scale_to_refm_boundary = self.satimgsize_scale_to_ref_m_boundary # Retain compatibility with legacy callers.
-        self.satimgsize_scale_to_ref_m_list = (uav_h_cover_m/self.scale_ref_m)[scale_mask]
+        self.satimgsize_scale_to_ref_m_list = sampling_heights / self.scale_ref_m
         self.satimgsize_scale_to_ref_m_mean = self.satimgsize_scale_to_ref_m_list.mean()
 
         self.sat_scale_sampling_mode = str(sat_scale_sampling_mode).strip().lower()
@@ -1283,6 +1313,7 @@ class UAVDataset(object):
                  uav_image_layout=None,
                  p_split_json=None,
                  enable_edge_filter=None,
+                 split_profile=None,
                  **kwargs,
                  ):
         # read corresponding uav imgs & mate info
@@ -1342,13 +1373,15 @@ class UAVDataset(object):
                 raise ValueError('SatDataset and UAVDataset must use the same split source')
             if self.split_mode != sat_dataset.split_mode:
                 raise ValueError('SatDataset and UAVDataset must use the same split mode')
+            if split_profile is not None and split_profile != sat_dataset.sample_selection.get('filter_profile'):
+                raise ValueError('SatDataset and UAVDataset must use the same split_profile')
             selection = copy.deepcopy(sat_dataset.sample_selection)
         else:
             selection = _resolve_sample_selection(
                 df, self.split_mode, self.split_train_ratio, getattr(self, 'geo_res_m', 1.0), self.name,
                 scale_ref_m=scale_ref_m, enable_scale_filter=self.enable_scale_filter,
                 split_source=split_source, scale_filter_mode=self.scale_filter_mode,
-                p_split_json=p_split_json, p_uav_geocsv=p_uav_geocsv,
+                p_split_json=p_split_json, p_uav_geocsv=p_uav_geocsv, split_profile=split_profile,
                 enable_edge_filter=self.enable_edge_filter)
         split_info = selection["split_info"]
         self.split_train_ratio = float(split_info.get('train_ratio', self.split_train_ratio))

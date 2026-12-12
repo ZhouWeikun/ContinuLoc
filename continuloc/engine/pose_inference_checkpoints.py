@@ -3,6 +3,8 @@ import torch
 import yaml
 from collections.abc import Sequence
 
+from continuloc.config.data import FILTER_ORDER_KEYS, resolve_filter_scale_before_edge
+
 project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 STAGE2_INHERIT_SCOPES = ('network', 'data', 'scenes', 'hardware')
@@ -123,6 +125,9 @@ def _apply_inherit_stage2_yaml(opt):
             if not isinstance(section_cfg, dict):
                 continue
             explicit_keys = explicit_stage3_keys.get(section_name, set())
+            if section_name == 'data_setting' and (FILTER_ORDER_KEYS & explicit_keys
+                                                   or getattr(opt, '_filter_order_from_cli', False)):
+                explicit_keys = explicit_keys | FILTER_ORDER_KEYS
             inherited_keys = []
             skipped_keys = []
             for key, value in section_cfg.items():
@@ -131,10 +136,22 @@ def _apply_inherit_stage2_yaml(opt):
                     continue
                 setattr(opt, key, value)
                 inherited_keys.append(key)
+            if section_name == 'data_setting' and 'percentile_before_edge_filter' in inherited_keys:
+                opt.filter_scale_before_edge = resolve_filter_scale_before_edge(
+                    getattr(opt, 'scale_filter_mode', None),
+                    opt.filter_scale_before_edge if 'filter_scale_before_edge' in inherited_keys else None,
+                    percentile_before_edge_filter=vars(opt).pop('percentile_before_edge_filter'),
+                )
             if inherited_keys:
                 inherited_summary[section_name] = inherited_keys
             if skipped_keys:
                 skipped_summary[section_name] = skipped_keys
+
+        if ('split_profile' in inherited_summary.get('data_setting', ())
+                and getattr(opt, 'split_profile', None) is not None):
+            split_dir = stage2_cfg.get('scenes_setting', {}).get('split_dir')
+            if split_dir and 'split_dir' not in opt.scenes_setting:
+                opt.scenes_setting = dict(opt.scenes_setting, split_dir=split_dir)
 
         if inherited_summary:
             print(f"✅ 从Stage 2配置继承参数: {inherit_yaml}")

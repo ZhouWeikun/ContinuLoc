@@ -17,7 +17,11 @@ def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def select_filter_profile(enable_edge_filter, scale_filter_mode):
+def select_filter_profile(enable_edge_filter, scale_filter_mode, split_profile=None):
+    if split_profile is not None:
+        if not isinstance(split_profile, str) or not split_profile.strip():
+            raise ValueError('split_profile must be a nonempty profile name')
+        return split_profile
     if not isinstance(enable_edge_filter, (bool, np.bool_)):
         raise ValueError('enable_edge_filter must be a boolean')
     mode = 'none' if scale_filter_mode is None else scale_filter_mode
@@ -40,9 +44,9 @@ def validate_fixed_metadata(path, kind, metadata_path, enable_edge_filter=True):
 
 
 def read_fixed_split(frame, path, csv_path, scene_name, mode,
-                     enable_edge_filter=True, scale_filter_mode='none'):
+                     enable_edge_filter=True, scale_filter_mode='none', split_profile=None):
     """Select stored identities only; never run quality, edge, or scale filters."""
-    profile_name = select_filter_profile(enable_edge_filter, scale_filter_mode)
+    profile_name = select_filter_profile(enable_edge_filter, scale_filter_mode, split_profile)
     if not path or not csv_path:
         raise ValueError('JSON splits require p_split_json and p_uav_geocsv')
     data = json.loads(Path(path).read_text())
@@ -50,6 +54,8 @@ def read_fixed_split(frame, path, csv_path, scene_name, mode,
         raise ValueError('Fixed split schema or scene does not match; use multi-profile split JSON')
     if file_sha256(csv_path) != data['source']['csv_sha256']:
         raise ValueError(f'Source CSV changed since split generation: {csv_path}')
+    if profile_name not in data['profiles']:
+        raise ValueError(f"Profile {profile_name!r} missing in {path}. Available profiles: {list(data['profiles'])}")
     profile = data['profiles'][profile_name]
     if mode not in profile['protocols']:
         raise ValueError(f'Fixed split has no protocol {mode!r}')
@@ -103,6 +109,7 @@ def build_scene_split(scene, train_ratio):
             satellite_filepaths=scene['satellite_filepaths'], name=scene['name'],
             geo_rc_epsg_code=scene.get('geo_rc_epsg_code'),
             split_source='generated', scale_filter_mode=scale, enable_edge_filter=edge,
+            filter_scale_before_edge=False,
             load_satmaps=False, split_train_ratio=train_ratio, split_mode='segment', device='cpu')
         try:
             selection = sat.sample_selection

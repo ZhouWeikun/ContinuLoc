@@ -131,14 +131,8 @@ class NetworkComponents:
 
         if config_path is None:
             config_path = getattr(self.opt, "p_grid_config_yaml", None)
-        if not config_path:
-            config_path = os.path.join(project_root, "configs/neural_field_hash_grid_continuscenes.yaml")
-        elif not os.path.isabs(str(config_path)):
-            config_path = os.path.join(project_root, str(config_path))
-
-        config_path = os.path.abspath(config_path)
-        if not os.path.exists(config_path):
-            raise FileNotFoundError(f"Grid config YAML not found: {config_path}")
+        from continuloc.config.inference import resolve_grid_path
+        config_path = str(resolve_grid_path(config_path or "configs/neural_field_hash_grid19.yaml"))
 
         original_argv = sys.argv.copy()
         sys.argv = [sys.argv[0]]

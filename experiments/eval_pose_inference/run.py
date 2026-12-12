@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from continuloc.config.parser import DEFAULT_SPLIT_SOURCE, _expand_selected_scene_config
-from continuloc.config.inference import checkpoint_scene_name, checkpoint_grid_path
+from continuloc.config.inference import checkpoint_scene_name, checkpoint_grid_path, resolve_search_settings
 
 
 def project_path(value):
@@ -62,18 +62,6 @@ def prepare(config):
     os.chdir(ROOT)
     config = copy.deepcopy(config)
     exp = config['exp_setting']
-    inference = config.get('inference_setting', {})
-    if inference.get('hds_scale_select_scope') == 'global_pose_max':
-        if inference.get('hds_stage1_gallery_feature_source') not in {'visual_encoder', 'ingp'}:
-            raise ValueError(
-                "hds_scale_select_scope='global_pose_max' requires "
-                "hds_stage1_gallery_feature_source='visual_encoder' or 'ingp'."
-            )
-        if inference.get('hds_stage1_visual_score_mode') != 'cosine_softmax':
-            raise ValueError(
-                "hds_scale_select_scope='global_pose_max' requires "
-                "hds_stage1_visual_score_mode='cosine_softmax'."
-            )
     for key in ('load_stage2_ckpt',):
         if not exp.get(key):
             raise ValueError(f'Fill exp_setting.{key} before running (including dry-run)')
@@ -95,6 +83,19 @@ def prepare(config):
             raise ValueError(f'Standalone inference configuration missing network keys: {sorted(missing)}')
         stage2 = config
     scene = checkpoint_scene_name(stage2)
+    inference = config['inference_setting']
+    resolve_search_settings(inference, scene)
+    if inference.get('hds_scale_select_scope') == 'global_pose_max':
+        if inference.get('hds_stage1_gallery_feature_source') not in {'visual_encoder', 'ingp'}:
+            raise ValueError(
+                "hds_scale_select_scope='global_pose_max' requires "
+                "hds_stage1_gallery_feature_source='visual_encoder' or 'ingp'."
+            )
+        if inference.get('hds_stage1_visual_score_mode') != 'cosine_softmax':
+            raise ValueError(
+                "hds_scale_select_scope='global_pose_max' requires "
+                "hds_stage1_visual_score_mode='cosine_softmax'."
+            )
     settings = copy.deepcopy(config.get('scenes_setting') or stage2.get('scenes_setting'))
     multiple = settings.get('selected_scene_names')
     if multiple is not None and len(multiple) != 1:
@@ -115,6 +116,11 @@ def prepare(config):
     settings['selected_scene_name'] = scene
     data = {**stage2.get('data_setting', {}), **config.get('data_setting', {})}
     split_source = data.get('split_source', DEFAULT_SPLIT_SOURCE)
+    if (split_source == 'json' and data.get('split_profile') is not None
+            and 'split_profile' not in config.get('data_setting', {})):
+        source_settings = stage2.get('scenes_setting', {})
+        if 'split_dir' in source_settings and 'split_dir' not in settings:
+            settings['split_dir'] = source_settings['split_dir']
     scenes = _expand_selected_scene_config(settings, require_splits=split_source == 'json')
     if len(scenes['scenes']) != 1:
         raise ValueError('Stage 3 requires exactly one resolved scene')
@@ -123,10 +129,13 @@ def prepare(config):
     profile = None
     if split_source == 'json':
         from continuloc.datasets.fixed_splits import select_filter_profile
-        profile = select_filter_profile(data.get('enable_edge_filter', True), data.get('scale_filter_mode'))
+        profile = select_filter_profile(data.get('enable_edge_filter', True), data.get('scale_filter_mode'),
+                                        data.get('split_profile'))
         if data.get('split_val_ratio', 0) != 0:
             raise ValueError('Fixed train/test JSON requires split_val_ratio=0')
         fixed = json.loads(Path(scenes['scenes'][0]['p_split_json']).read_text())
+        if profile not in fixed['profiles']:
+            raise ValueError(f'Profile {profile!r} is missing from the selected split JSON')
         if data.get('split_mode', 'segment') not in fixed['profiles'][profile]['protocols']:
             raise ValueError('Selected split mode is not available in the fixed JSON')
     network = config.setdefault('network_setting', {})

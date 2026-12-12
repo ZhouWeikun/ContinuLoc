@@ -8,6 +8,5 @@ experiments:
       selected_scene_name: visloc_03
       load_stage1_ckpt: ''
       inherit_stage1_yaml: ''
-      split_mode: segment
-# Grid: configs/neural_field_hash_grid_continuscenes.yaml, with a 19-bit default.
+# Grid: configs/neural_field_hash_grid19.yaml, with a 19-bit default.
 # Zurich and VisLoc used 18/19-bit grids; reproduction or resumption must match the original model.

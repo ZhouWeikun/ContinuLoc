@@ -12,23 +12,16 @@ Excluded on purpose: gallery-bank cache/artifacts, provenance export,
 visualization tools, and legacy multi-mode eval wrappers.
 """
 
-import argparse
-import copy
-import os
-import sys
 import time
 from contextlib import nullcontext
 
 import torch
 from continuloc.config.parser import DEFAULT_SPLIT_SOURCE
+from continuloc.config.stage2 import apply_stage1_inheritance
 from continuloc.evaluation.partitioned_recall import PartitionedRecall
 import torch.nn.functional as F
 import tqdm
-import yaml
 
-
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, PROJECT_ROOT)
 
 from continuloc.engine.components import NetworkComponents
 from continuloc.engine.trainer_base import BaseTrainer
@@ -46,112 +39,6 @@ class MinimalStage2INGPTrainer(BaseTrainer):
         self._setup_trainable_params()
 
     @staticmethod
-    def _resolve_yaml_path(path):
-        path = str(path or "").strip()
-        if not path:
-            return ""
-        path = os.path.expanduser(path)
-        if os.path.isabs(path):
-            return path
-        return os.path.join(PROJECT_ROOT, path)
-
-    @staticmethod
-    def _load_yaml_dict(path):
-        path = MinimalStage2INGPTrainer._resolve_yaml_path(path)
-        if not path or not os.path.exists(path):
-            return {}
-        with open(path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-        return cfg if isinstance(cfg, dict) else {}
-
-    @classmethod
-    def _collect_explicit_keys_from_yaml(cls, path, _visited=None):
-        path_abs = cls._resolve_yaml_path(path)
-        if not path_abs:
-            return {}
-        if _visited is None:
-            _visited = set()
-        if path_abs in _visited:
-            return {}
-        _visited.add(path_abs)
-
-        cfg = cls._load_yaml_dict(path_abs)
-        if not cfg:
-            return {}
-
-        explicit = {}
-        base_yaml = cfg.get("p_yaml") or cfg.get("exp_setting", {}).get("p_yaml")
-        if base_yaml:
-            explicit = cls._collect_explicit_keys_from_yaml(base_yaml, _visited=_visited)
-
-        for section_name in ("exp_setting", "data_setting", "network_setting", "hardware_setting"):
-            section_cfg = cfg.get(section_name, None)
-            if isinstance(section_cfg, dict):
-                explicit.setdefault(section_name, set()).update(section_cfg.keys())
-        if isinstance(cfg.get("scenes_setting", None), dict):
-            explicit.setdefault("scenes_setting", set()).add("__section__")
-        return explicit
-
-    @classmethod
-    def _apply_stage1_yaml_inheritance(cls, opt):
-        """Small Stage1 YAML inheritance needed by Stage2 minimal configs."""
-        inherit_yaml = getattr(opt, "inherit_stage1_yaml", "")
-        if not inherit_yaml:
-            return opt
-
-        stage1_cfg = cls._load_yaml_dict(inherit_yaml)
-        if not stage1_cfg:
-            raise FileNotFoundError(f"inherit_stage1_yaml not found or empty: {inherit_yaml}")
-        explicit_keys = cls._collect_explicit_keys_from_yaml(getattr(opt, "p_yaml", ""))
-
-        scopes_text = str(getattr(opt, "inherit_stage1_scope", "network,data") or "network,data")
-        scopes = [item.strip() for item in scopes_text.split(",") if item.strip()]
-        section_by_scope = {
-            "network": "network_setting",
-            "data": "data_setting",
-            "hardware": "hardware_setting",
-        }
-        data_key_whitelist = {
-            "enable_edge_filter",
-            "scale_filter_mode",
-            "pad_mode",
-            "imgsize2net",
-            "satimgsize2crop",
-            "n_rand2sample_per_pos",
-            "split_train_ratio",
-            "split_val_ratio",
-            "split_source",
-            "split_mode",
-        }
-
-        inherited = []
-        for scope in scopes:
-            if scope == "scenes":
-                if "scenes_setting" not in explicit_keys and stage1_cfg.get("scenes_setting"):
-                    opt.scenes_setting = copy.deepcopy(stage1_cfg["scenes_setting"])
-                    inherited.append("scenes_setting")
-                continue
-
-            section_name = section_by_scope.get(scope)
-            if section_name is None:
-                continue
-            section_cfg = stage1_cfg.get(section_name, {})
-            if not isinstance(section_cfg, dict):
-                continue
-
-            section_explicit_keys = explicit_keys.get(section_name, set())
-            for key, value in section_cfg.items():
-                if section_name == "data_setting" and key not in data_key_whitelist:
-                    continue
-                if key not in section_explicit_keys:
-                    setattr(opt, key, value)
-                    inherited.append(key)
-
-        if inherited:
-            print(f"Stage2 minimal inherited from Stage1 YAML: {', '.join(inherited)}")
-        return opt
-
-    @staticmethod
     def _fill_required_stage2_defaults(opt):
         """Defaults only for fields that BaseTrainer / datasets require."""
         defaults = {
@@ -163,7 +50,7 @@ class MinimalStage2INGPTrainer(BaseTrainer):
             "sat_scale_sampling_mode": "empirical",
             "sat_scale_jitter_enabled": True,
             "sat_scale_jitter_half_span_ratio": 0.05,
-            "use_uavimgs": False,
+            "use_uavimgs": True,
             "batchsize_sat": 512,
             "batchsize_uav": 64,
             "num_worker": 0,
@@ -186,10 +73,10 @@ class MinimalStage2INGPTrainer(BaseTrainer):
         if opt is None:
             from continuloc.config.parser import get_parse
 
-            opt = get_parse()
-        opt = cls._apply_stage1_yaml_inheritance(opt)
-        opt = cls._fill_required_stage2_defaults(opt)
-        return opt
+            opt = get_parse(stage2=True)
+        if not getattr(opt, "_stage1_inheritance_applied", False):
+            apply_stage1_inheritance(opt)
+        return cls._fill_required_stage2_defaults(opt)
 
     def _get_train_log_filename(self, exp_name):
         return f"{exp_name}.log"
@@ -298,13 +185,15 @@ class MinimalStage2INGPTrainer(BaseTrainer):
             persistent_workers=(int(opt.num_worker) > 0),
         )
         self.uav_dataloader_train = None
-        if bool(getattr(opt, "use_uavimgs", False)):
+        if opt.use_uavimgs:
+            if len(self.uav_dataset_train) == 0:
+                raise ValueError("Joint supervision requires at least one UAV image in the training split.")
             self.uav_dataloader_train = torch.utils.data.DataLoader(
                 self.uav_dataset_train,
                 batch_size=int(opt.batchsize_uav),
                 num_workers=int(opt.num_worker),
                 shuffle=True,
-                drop_last=True,
+                drop_last=len(self.uav_dataset_train) >= int(opt.batchsize_uav),
                 pin_memory=False,
                 persistent_workers=(int(opt.num_worker) > 0),
             )
@@ -355,7 +244,7 @@ class MinimalStage2INGPTrainer(BaseTrainer):
 
     def train(self):
         opt = self.opt
-        use_uavimgs = bool(getattr(opt, "use_uavimgs", False))
+        use_uavimgs = opt.use_uavimgs
         use_amp = bool(getattr(opt, "autocast", False)) and self.device.type == "cuda"
         self.scaler = torch.cuda.amp.GradScaler(enabled=use_amp) if use_amp else None
 

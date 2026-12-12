@@ -4,6 +4,8 @@ This experiment implements Section 4.2 of the ContinuLoc paper. The visual encod
 
 To evaluate the supplied pretrained models, use the [reproduction workflow](../../README.md#reproduce-inference-with-the-supplied-models); this training step is optional.
 
+Use `--p_yaml configs/visual_encoder_wingtra_oldVersion_CSform.yaml` for joint Zurich and Zuchwil interval training. This preset inherits the manifest location from the shared encoder YAML. See the [Table 3 workflow](../../README.md#reproduce-table-3-on-zurich-and-zuchwil).
+
 ## Train
 
 Install the visual encoder dependencies using the [environment guide](../../requirements/README.md).

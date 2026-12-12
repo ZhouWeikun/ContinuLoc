@@ -4,18 +4,20 @@ ContinuLoc uses one ContinuScenes interface for all scenes. Choose scenes by nam
 
 ## Supplied-model evaluation
 
-Use the configurations packaged with the pretrained models through the [paper reproduction entrypoint](../README.md#reproduce-inference-with-the-supplied-models). The bundle preserves model structure, search settings, thresholds, and evaluation membership. Its `configs/` files are templates resolved by `bundle.yaml`, together with `assets/`, `splits/`, and `contracts/`.
+The [reproduction entrypoint](../README.md#reproduce-inference-with-the-supplied-models) takes the network, data settings, weights, grid and frozen splits from the model bundle. Both published and locally trained models use `pose_inference.yaml` for search and `pose_inference_recall_thresholds.yaml` for evaluation. Each run archives the resolved configuration.
 
-The YAML files in this repository are starting points for new experiments. They do not replace the complete configuration supplied with a pretrained model.
+All scenes use the Wingtra Table 3 search settings. Scale spacing is linear, scale selection is per anchor, the two contraction radius coefficients are 1.05 and 0.50, and the CMA step size factor is 0.125. Only the scoring chunk size varies by scene for memory usage. Recall thresholds remain scene-specific.
 
 ## Shared examples
 
 | File | Purpose |
 |---|---|
 | `visual_encoder_continuscenes.yaml` | Visual encoder training across selected scenes |
+| `visual_encoder_wingtra_oldVersion_CSform.yaml` | Stage 1 training on the reconstructed April Table 3 split |
 | `neural_field_continuscenes.yaml` | Neural-field training for one selected scene |
-| `neural_field_hash_grid_continuscenes.yaml` | Hash-grid structure, with a 19-bit default |
-| `pose_inference.yaml` | Continuous pose inference for a trained field |
+| `neural_field_hash_grid19.yaml` | Default 19-bit hash grid |
+| `neural_field_hash_grid18.yaml` | 18-bit hash grid used for Zurich and Zuchwil in Table 3 |
+| `pose_inference.yaml` | Shared search settings for published and locally trained fields |
 | `pose_inference_recall_thresholds.yaml` | Named evaluation thresholds and scene mappings |
 
 Zurich and VisLoc experiments have used 18-bit and 19-bit grids. Restore each checkpoint with its matching structure. The reproduction bundle supplies the correct grid for each model.
@@ -37,15 +39,16 @@ For visual encoder training, choose a list with `--selected_scene_names visloc_0
 
 ## Fixed training and evaluation protocols
 
-ContinuLoc reads fixed JSON splits by default. The shared examples use:
+ContinuLoc reads fixed JSON splits by default. The shared visual encoder configuration uses:
 
 ```yaml
 data_setting:
   split_source: json
   split_mode: segment
+  split_profile: null
   split_val_ratio: 0
   enable_edge_filter: true
-  scale_filter_mode: none
+  scale_filter_mode: mad
 ```
 
 `split_mode` selects `segment` or `interval`. Training/test proportions are recorded in each scene's fixed JSON; changing `split_train_ratio` does not regenerate these assignments. The standard scene protocols use 80/20 for VisLoc scenes and 90/10 for Zurich/Zuchwil, with no validation split.
@@ -58,9 +61,19 @@ data_setting:
 
 Each profile has its own filtered members and assignments. Runtime switches select the stored profile, without recomputing filters or train/test membership. MAD with edge filtering disabled has no corresponding profile. Match data settings between a visual encoder and the field trained from it.
 
-For supplied-model evaluation, the bundle's frozen splits take precedence over standard dataset splits. Preserve them to evaluate the intended query set.
+For supplied-model evaluation, the bundle supplies frozen splits by default. The Table 3 entry below overrides them explicitly.
 
 Custom experiments can use `split_source: generated` to generate assignments with explicit train/validation proportions. Such experiments do not reproduce the supplied frozen protocol merely by using the same scene names.
+
+For generated splits, `filter_scale_before_edge: true` applies scale filtering before the satellite margin. Older configurations can still use `percentile_before_edge_filter`.
+
+## Reconstructed April Table 3 splits
+
+The Stage 1 `oldVersion_CSform` preset requires the matching `splits_wingtra_oldVersion/{zurich,zuchwil}.json` files alongside the dataset manifest. Set `split_dir` to the directory containing those JSONs if you keep them elsewhere. These files must contain `april_2026_scale120m` and match the local scene metadata and CSV checksums.
+
+Stage 2 inherits the historical interval assignments from the saved Stage 1 options. Select the 18-bit grid explicitly for each field. Stage 3 inherits the field's options and resolves the scoring chunk size per scene (16384 for Zuchwil and 32768 otherwise). A positive integer in `hds_score_chunk_size` overrides the entire mapping.
+
+For published weights, set both `split_dir` and `split_profile` in the bundle entry. See the [Table 3 commands](../README.md#reproduce-table-3-on-zurich-and-zuchwil).
 
 ## Paths and outputs
 
@@ -76,7 +89,4 @@ as a unit and update `manifest_dir`. Preserve satellite source order, geometry,
 and normalization statistics. Satellite rasters live in each scene's
 `sattifs_multisource_aligned/` directory.
 
-For a custom model whose saved configuration refers to a missing grid file,
-set `network_setting.p_grid_config_yaml` to an existing matching grid YAML.
-There is no automatic substitution of legacy dataset-specific configurations.
-The paper reproduction bundle resolves its own grid paths.
+Known legacy grid filenames resolve to the corresponding 18-bit or 19-bit configuration when the recorded path is unavailable. For other missing files, set `network_setting.p_grid_config_yaml` to the matching grid YAML.

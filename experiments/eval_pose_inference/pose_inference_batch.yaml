@@ -8,4 +8,3 @@ experiments:
       load_stage2_ckpt: ''
       inherit_stage2_yaml: ''
       selected_scene_name: '' # Empty inherits the model's single-scene identity.
-      hds_eval_n_samples: null # Full evaluation; set to 1 for a smoke check.

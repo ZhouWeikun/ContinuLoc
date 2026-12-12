@@ -9,6 +9,10 @@ import copy
 import json
 from pathlib import Path
 
+from continuloc.config.data import resolve_filter_scale_before_edge
+from continuloc.config.stage2 import INHERITANCE_PRIORITIES, apply_stage1_inheritance
+from continuloc.config.yaml_defaults import merge_configs, with_base_defaults
+
 
 DEFAULT_SPLIT_SOURCE = 'json'
 
@@ -193,7 +197,7 @@ def _expand_selected_scene_config(scenes_setting, require_splits=False):
     return expanded
 
 
-def get_parse(print_summary=True):
+def get_parse(print_summary=True, *, stage2=False):
     """Parse CLI arguments and YAML configuration.
 
     Precedence: CLI arguments > saved run YAML > base YAML > defaults."""
@@ -258,6 +262,8 @@ def get_parse(print_summary=True):
     parser.add_argument('--stage3_basin_progress', default=True, type=lambda x: str(x).strip().lower() not in {'0', 'false', 'no', 'n'}, help='吸引盆分析是否显示进度条')
     parser.add_argument('--inherit_stage1_yaml', default="", type=str, help='Stage 2初始化时继承Stage 1配置参数的opts/base yaml路径')
     parser.add_argument('--inherit_stage1_scope', default='network,data', type=str, help='Stage 2从Stage 1 YAML继承的范围: network,data,scenes,hardware，可用逗号分隔')
+    parser.add_argument('--inherit_stage1_priority', default='stage2', choices=INHERITANCE_PRIORITIES,
+                        help='Stage 1与Stage 2 YAML的继承优先级。训练模板使用stage1，旧YAML缺省时使用stage2。')
     parser.add_argument('--inherit_stage2_yaml', default="", type=str, help='Stage 3初始化时继承Stage 2网络结构参数的opts/base yaml路径')
     parser.add_argument('--inherit_stage2_scope', default='network', type=str, help='Stage 3从Stage 2 YAML继承的范围: network,data,scenes,hardware，可用逗号分隔')
     parser.add_argument('--selected_scene_names', nargs='+', default=None, help='覆盖 manifest 场景列表，支持名称或编号')
@@ -300,10 +306,13 @@ def get_parse(print_summary=True):
 
     # Training settings
     parser.add_argument('--num_epochs', default=100, type=int, help='训练轮数')
+    parser.add_argument('--split_profile', default=None, help='Named profile in the selected scene split JSON')
     parser.add_argument('--scale_filter_mode', default=None, choices=['none', 'percentile', 'mad'],
                         help='尺度过滤：none 不过滤；percentile 严格 P2/P99；mad 复现 master 通用 MAD 3.5。未配置时兼容旧行为。')
     parser.add_argument('--enable_edge_filter', type=_parse_boolean, default=None,
                         help='是否启用卫星采样边缘过滤；JSON 模式下用于选择已保存的过滤方案')
+    parser.add_argument('--filter_scale_before_edge', type=_parse_boolean, default=None,
+                        help='Apply scale filtering before the edge filter when generating splits')
     parser.add_argument('--split_source', default=DEFAULT_SPLIT_SOURCE, choices=['generated', 'csv', 'json'],
                         help='Split source: fixed JSON (default), generated from ratios, or a CSV column.')
     parser.add_argument('--split_val_ratio', default=0.0, type=float, help='验证集占全部参与划分样本的比例；从原测试集合中划出，默认关闭')
@@ -362,7 +371,7 @@ def get_parse(print_summary=True):
         # Keep an unset sentinel so explicit CLI false overrides YAML true.
         default=None,
         type=_parse_boolean,
-        help='Neural-field training: false = satellite crops only (default); true = satellite + UAV images',
+        help='Neural-field training: true = satellite + UAV images (default); false = satellite crops only',
     )
 
     # Grid settings
@@ -378,23 +387,19 @@ def get_parse(print_summary=True):
     parser.add_argument('--dataset_name', default='default', type=str, help='数据集名称（向后兼容）')
 
     # --- 1. Parse the initial command-line arguments ---
-    opt = parser.parse_args()
-    default_args = parser.parse_args(args=[]) # Save defaults for comparison.
-    
-    # Resolve the absolute path of this file (parser.py).
-    current_file_dir = os.path.dirname(os.path.abspath(__file__))
-    # Ascend two levels from this directory to the project root.
-    project_root = os.path.dirname(os.path.dirname(current_file_dir))
-
-    # --- 2. Define configuration dictionary merging ---
-    def merge_configs(base_dict, override_dict):
-        """Recursively merge dictionaries, giving override_dict precedence over base_dict."""
-        for k, v in override_dict.items():
-            if isinstance(v, dict) and isinstance(base_dict.get(k), dict):
-                base_dict[k] = merge_configs(base_dict[k], v)
-            else:
-                base_dict[k] = v
-        return base_dict
+    default_args = parser.parse_args(args=[])
+    cli_keys = set()
+    if stage2:
+        # Explicit CLI arguments also override YAML when they equal parser defaults.
+        unset = object()
+        provided = parser.parse_args(namespace=argparse.Namespace(**dict.fromkeys(vars(default_args), unset)))
+        cli_values = {key: value for key, value in vars(provided).items() if value is not unset}
+        cli_keys = cli_values.keys()
+        opt = argparse.Namespace(**(vars(default_args) | cli_values))
+    else:
+        opt = parser.parse_args()
+    opt._filter_order_from_cli = opt.filter_scale_before_edge is not None
+    project_root = Path(__file__).resolve().parents[2]
 
     # --- 3. Load the base configuration and saved run configuration ---
     config_from_base_yaml = {}
@@ -421,7 +426,7 @@ def get_parse(print_summary=True):
                     if os.path.exists(base_yaml_path_abs):
                         print(f"从实验日志中解析到基础配置文件 '{base_yaml_path_abs}' 加载配置（作为默认值补充）...")
                         with open(base_yaml_path_abs, 'r', encoding='utf-8') as f:
-                            config_from_base_yaml = yaml.safe_load(f)
+                            config_from_base_yaml = with_base_defaults(yaml.safe_load(f))
                     else:
                         print(f"提示: 基础配置文件 '{base_yaml_path_abs}' 不存在，将使用实验日志中的完整配置。")
                 else:
@@ -440,12 +445,17 @@ def get_parse(print_summary=True):
         if os.path.exists(default_base_yaml_path_abs):
             print(f"加载默认基础配置文件 '{default_base_yaml_path_abs}' 加载配置...")
             with open(default_base_yaml_path_abs, 'r', encoding='utf-8') as f:
-                config_from_base_yaml = yaml.safe_load(f)
+                config_from_base_yaml = with_base_defaults(yaml.safe_load(f))
         else:
             print(f"警告: 默认基础配置文件 '{default_base_yaml_path_abs}' 不存在。")
 
     # --- 4. Merge configurations (base, then saved run) ---
     final_merged_config = merge_configs(config_from_base_yaml, config_from_exp_log)
+
+    def allows_yaml_value(key):
+        if stage2:
+            return key not in cli_keys
+        return not hasattr(default_args, key) or getattr(opt, key) == getattr(default_args, key)
 
     # --- 5. Apply merged settings to opt, respecting CLI arguments ---
     # Apply the merged YAML configuration to opt first.
@@ -463,17 +473,26 @@ def get_parse(print_summary=True):
                 params = dict(params)
                 params['reject_sampling'] = params['reject_sampleing']
             for key, value in params.items():
-                # YAML may override a CLI option only when it still has its default value.
-                # YAML-only keys may already exist from an earlier section.
-                # They have no argparse default and remain overridable by YAML.
-                if not hasattr(default_args, key) or getattr(opt, key) == getattr(default_args, key):
+                if allows_yaml_value(key):
                     setattr(opt, key, value)
-        else: # Top-level options
-            if not hasattr(default_args, section) or getattr(opt, section) == getattr(default_args, section):
-                setattr(opt, section, params)
-    
+        elif allows_yaml_value(section):
+            setattr(opt, section, params)
+
+    if stage2:
+        inheritance_flags = {'inherit_stage1_yaml', 'inherit_stage1_scope', 'inherit_stage1_priority'}
+        resolved_keys = None
+        if opt.p_yaml and Path(opt.p_yaml).name == 'opts.yaml' and not cli_keys & inheritance_flags:
+            saved_config = config_from_exp_log or config_from_base_yaml
+            resolved_keys = {section: keys for section, keys in saved_config.items()
+                             if isinstance(keys, dict)}
+        local_keys = {section: keys for section, keys in final_merged_config.items()
+                      if isinstance(keys, dict)}
+        apply_stage1_inheritance(opt, local_keys=local_keys, cli_keys=cli_keys,
+                                 resolved_keys=resolved_keys)
+        opt._stage1_inheritance_applied = True
+
     if opt.use_uavimgs is None:
-        opt.use_uavimgs = False
+        opt.use_uavimgs = True
     if not isinstance(opt.use_uavimgs, bool):
         raise ValueError("data_setting.use_uavimgs must be a YAML boolean (true/false).")
 
@@ -483,9 +502,15 @@ def get_parse(print_summary=True):
         opt.enable_edge_filter = True
     if not isinstance(opt.enable_edge_filter, bool):
         raise ValueError('enable_edge_filter must be a YAML boolean')
+    opt.filter_scale_before_edge = resolve_filter_scale_before_edge(
+        opt.scale_filter_mode, getattr(opt, 'filter_scale_before_edge', None),
+        percentile_before_edge_filter=vars(opt).pop('percentile_before_edge_filter', None),
+    )
+    if opt.split_profile is not None and opt.split_source != 'json':
+        raise ValueError('split_profile requires split_source=json')
     if opt.split_source == 'json':
         from continuloc.datasets.fixed_splits import select_filter_profile
-        select_filter_profile(opt.enable_edge_filter, opt.scale_filter_mode)
+        select_filter_profile(opt.enable_edge_filter, opt.scale_filter_mode, opt.split_profile)
         if opt.split_val_ratio != 0:
             raise ValueError('Fixed train/test JSON requires split_val_ratio=0')
 
@@ -516,8 +541,10 @@ def get_parse(print_summary=True):
             opt.scenes_setting = copy.deepcopy(opt.scenes_setting)
             opt.scenes_setting.pop('selected_scene_names', None)
             opt.scenes_setting['selected_scene_name'] = opt.selected_scene_name
+        # Stage 3 validates the fixed split after inheriting the field's split directory.
+        defer_split_check = bool(getattr(opt, 'inherit_stage2_yaml', '')) and not stage2
         opt.scenes_setting = _expand_selected_scene_config(
-            opt.scenes_setting, require_splits=opt.split_source == 'json')
+            opt.scenes_setting, require_splits=opt.split_source == 'json' and not defer_split_check)
 
     legacy_exps_dir = getattr(opt, 'exps_dir', None)
     if not getattr(opt, 'dir2save_log', None):
@@ -532,7 +559,6 @@ def get_parse(print_summary=True):
         print("提示: `exps_dir` 已废弃，请改用 `dir2save_log` 和 `dir2save_ckpt`。")
 
     # Output roots are relative to this checkout, independent of the launch cwd.
-    project_root = Path(__file__).resolve().parents[2]
     for key in ('dir2save_log', 'dir2save_ckpt'):
         path = Path(getattr(opt, key)).expanduser()
         if not path.is_absolute():
@@ -599,7 +625,7 @@ def get_parse(print_summary=True):
                         'stage3_basin_save_particles',
                         'stage3_basin_use_train_uav',
                         'stage3_basin_shuffle', 'stage3_basin_progress',
-                        'inherit_stage1_yaml', 'inherit_stage1_scope',
+                        'inherit_stage1_yaml', 'inherit_stage1_scope', 'inherit_stage1_priority',
                         'inherit_stage2_yaml', 'inherit_stage2_scope',
                         'selected_scene_name', 'selected_scene_names',
                         'inherit_stage1_fm_stage2', 'inherit_stage1_fm_stage2_scope',
@@ -609,6 +635,7 @@ def get_parse(print_summary=True):
         'data_setting': [
             'enable_edge_filter',
             'scale_filter_mode',
+            'filter_scale_before_edge',
             'pad_mode',
             'imgsize2net',
             'satimgsize2crop',
@@ -616,6 +643,7 @@ def get_parse(print_summary=True):
             'split_train_ratio',
             'split_val_ratio',
             'split_source',
+            'split_profile',
             'split_mode',
             'n_global_negatives_per_batch',
             'reject_sampling',
