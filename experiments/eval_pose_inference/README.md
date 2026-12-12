@@ -50,6 +50,8 @@ and scene in `run.yaml`. The bundle supplies the frozen evaluation split, model 
 
 For the historical Wingtra interval evaluation, add `split_dir: splits_wingtra_oldVersion` and `split_profile: april_2026_scale120m` together to the bundle entry. The directory is relative to `manifest_dir`. Omit both fields for MAD. See the [Table 3 workflow](../../README.md#reproduce-table-3-on-zurich-and-zuchwil).
 
+With the shared search settings, the published MAD checkpoints achieved 93.96% (140/149) on VisLoc 03 and 87.59% (127/145) on VisLoc 04 at 100 m, 10° and 1.2×. Earlier VisLoc search settings gave 95.97% on VisLoc 03 and the same Top-1 recall on VisLoc 04.
+
 ## Evaluate your own trained field
 
 Use `pose_inference_batch.yaml` for a new single-scene model. Fill `load_stage2_ckpt` and its matching `inherit_stage2_yaml`, then set `enabled: true`:

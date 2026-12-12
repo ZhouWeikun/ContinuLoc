@@ -75,6 +75,40 @@ Stage 2 inherits the historical interval assignments from the saved Stage 1 opti
 
 For published weights, set both `split_dir` and `split_profile` in the bundle entry. See the [Table 3 commands](../README.md#reproduce-table-3-on-zurich-and-zuchwil).
 
+### Train on the historical split
+
+The shared YAML files assume `../dataset_ContinuScenes` when launched from the repository root. For a different location, set `scenes_setting.manifest_dir` in the three shared files for encoder training, field training and inference.
+
+Train one encoder across both scenes. The historical run used a 100-epoch schedule and selected the checkpoint labeled `epoch004`. Keep its saved `opts.yaml`.
+
+```bash
+python experiments/train_visual_encoder/run.py \
+  --p_yaml configs/visual_encoder_wingtra_oldVersion_CSform.yaml
+```
+
+Set the two paths below to the saved encoder files. Train one 18-bit field per scene using the shared Stage 2 configuration. It inherits the encoder and split settings.
+
+```bash
+encoder=/path/to/stage1/epoch004.pth
+options=/path/to/stage1/opts.yaml
+for scene in zurich zuchwil; do
+  python experiments/train_neural_field/run.py \
+    --p_yaml configs/neural_field_continuscenes.yaml \
+    --selected_scene_name "$scene" --exp_name_override "table3_$scene" \
+    --p_grid_config_yaml configs/neural_field_hash_grid18.yaml \
+    --load_stage1_ckpt "$encoder" --inherit_stage1_yaml "$options"
+done
+```
+
+For each trained scene, point `field` to its checkpoint directory. The shared Stage 3 configuration inherits the scene, split and model structure from the field's saved options.
+
+```bash
+field=/path/to/stage2/scene
+python -m continuloc.cli.eval_pose_inference \
+  --stage3_yaml configs/pose_inference.yaml \
+  --inherit_stage2_yaml "$field/opts.yaml" --load_stage2_ckpt "$field/epoch999.pth"
+```
+
 ## Paths and outputs
 
 Training checkpoints and logs default to `gen_fm_exps/ckpts/` and `gen_fm_exps/logs/`. Relative values for `dir2save_ckpt` and `dir2save_log` resolve against the repository root.

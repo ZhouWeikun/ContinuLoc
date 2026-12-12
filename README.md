@@ -147,85 +147,31 @@ python experiments/eval_pose_inference/run.py \
   --config /path/to/ContinuLoc-models/paper_reproduction_bundle/run.yaml
 ```
 
-Published weights and locally trained fields use the same [search settings](configs/pose_inference.yaml) and [recall thresholds](configs/pose_inference_recall_thresholds.yaml). All scenes use the Wingtra Table 3 search settings. Recall thresholds are selected by scene. For reproducibility, record the code revision alongside the model revision. Older bundles may contain search and threshold settings that the launcher ignores.
+The bundle supplies the model structure and frozen assignments. This repository provides the [shared search settings](configs/pose_inference.yaml) and [scene-specific recall thresholds](configs/pose_inference_recall_thresholds.yaml).
 
-With the shared search settings, the published MAD checkpoints achieved 93.96% (140/149) on VisLoc 03 and 87.59% (127/145) on VisLoc 04 at 100 m, 10° and 1.2×. Earlier VisLoc search settings gave 95.97% on VisLoc 03 and the same Top-1 recall on VisLoc 04.
+### Reproduce Table 3 on Zurich and Zuchwil
 
-## Reproduce Table 3 on Zurich and Zuchwil
-
-The interval results use the [April 120 m split](https://huggingface.co/datasets/wk666/ContinuScenes/tree/main/splits_wingtra_oldVersion). The published Wingtra checkpoints and search settings are shared with MAD evaluation. The query sets differ.
-
-| Scene | Train | Test | Final Top-1 recall at 50 m, 10°, 1.2× |
-|---|---:|---:|---:|
-| Zurich | 2147 | 238 | 70.59% (168/238) |
-| Zuchwil | 2603 | 289 | 61.25% (177/289) |
-
-### Evaluate the published weights
-
-Run from the repository root. Skip the model download if you only want to train.
+The Wingtra interval results in Table 3 use the [historical 120 m split](https://huggingface.co/datasets/wk666/ContinuScenes/tree/main/splits_wingtra_oldVersion). The default MAD split selects different test images. Use the same Wingtra weights for both.
 
 ```bash
 hf download wk666/ContinuScenes --repo-type dataset \
   --include 'dataset_manifest.json' 'Zurich/**' 'Zuchwil/**' 'splits_wingtra_oldVersion/**' \
-  --local-dir ../dataset_ContinuScenes
+  --local-dir /path/to/ContinuScenes
 hf download wk666/ContinuLoc --repo-type model \
   --include 'paper_reproduction_bundle/**' 'wingtra_interval_train90_mad/**' \
-  --local-dir ../ContinuLoc-models
+  --local-dir /path/to/ContinuLoc-models
 ```
 
-Set the following fields in `../ContinuLoc-models/paper_reproduction_bundle/run.yaml`. Use the absolute path to your dataset for `manifest_dir`. The two split fields select the historical assignments under that directory. Omit both to evaluate the bundle's MAD assignments.
+Keep the paths from step 2 and set these fields in `paper_reproduction_bundle/run.yaml` for both scenes.
 
 ```yaml
-bundle: bundle.yaml
-model_dir: ..
-manifest_dir: /absolute/path/to/dataset_ContinuScenes
-output_dir: outputs
 experiments: [wingtra_interval_train90_mad]
 scenes: [zurich, zuchwil]
 split_dir: splits_wingtra_oldVersion
 split_profile: april_2026_scale120m
 ```
 
-```bash
-python experiments/eval_pose_inference/run.py \
-  --config ../ContinuLoc-models/paper_reproduction_bundle/run.yaml
-```
-
-Check `stage3_progressive_recall_report.json` in each output directory. Use the final stage and the joint distance, rotation and scale metric.
-
-### Train on the historical split
-
-The shared YAML files assume `../dataset_ContinuScenes` when launched from the repository root. For a different location, set `scenes_setting.manifest_dir` in the three shared files for encoder training, field training and inference.
-
-Train one encoder across both scenes. The historical run used a 100-epoch schedule and selected the checkpoint labeled `epoch004`. Keep its saved `opts.yaml`.
-
-```bash
-python experiments/train_visual_encoder/run.py \
-  --p_yaml configs/visual_encoder_wingtra_oldVersion_CSform.yaml
-```
-
-Set the two paths below to the saved encoder files. Train one 18-bit field per scene using the shared Stage 2 configuration. It inherits the encoder and split settings.
-
-```bash
-encoder=/path/to/stage1/epoch004.pth
-options=/path/to/stage1/opts.yaml
-for scene in zurich zuchwil; do
-  python experiments/train_neural_field/run.py \
-    --p_yaml configs/neural_field_continuscenes.yaml \
-    --selected_scene_name "$scene" --exp_name_override "table3_$scene" \
-    --p_grid_config_yaml configs/neural_field_hash_grid18.yaml \
-    --load_stage1_ckpt "$encoder" --inherit_stage1_yaml "$options"
-done
-```
-
-For each trained scene, point `field` to its checkpoint directory. The shared Stage 3 configuration inherits the scene, split and model structure from the field's saved options.
-
-```bash
-field=/path/to/stage2/scene
-python -m continuloc.cli.eval_pose_inference \
-  --stage3_yaml configs/pose_inference.yaml \
-  --inherit_stage2_yaml "$field/opts.yaml" --load_stage2_ckpt "$field/epoch999.pth"
-```
+Run step 3. Expected Top-1 recall at 50 m, 10° and 1.2× is **70.59% (168/238)** on Zurich and **61.25% (177/289)** on Zuchwil. Remove both split fields to return to MAD. For training, see the [historical split workflow](configs/README.md#train-on-the-historical-split).
 
 ## 🧪 Train your own models
 
