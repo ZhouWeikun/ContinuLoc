@@ -151,7 +151,7 @@ The bundle supplies the model structure and frozen assignments. This repository 
 
 ### Reproduce Table 3 on Zurich and Zuchwil
 
-The Wingtra interval results in Table 3 use the [historical 120 m split](https://huggingface.co/datasets/wk666/ContinuScenes/tree/main/splits_wingtra_oldVersion). The default MAD split selects different test images. Use the same Wingtra weights for both.
+Following the acceptance of our paper, we organized the code and data to ensure standardization; consequently, the results obtained with the current data configuration may differ slightly from those presented in the paper. To reproduce the results for the Wingtra dataset shown in Table 3, please use the following configuration.
 
 ```bash
 hf download wk666/ContinuScenes --repo-type dataset \
@@ -171,7 +171,6 @@ split_dir: splits_wingtra_oldVersion
 split_profile: april_2026_scale120m
 ```
 
-Run step 3. Expected Top-1 recall at 50 m, 10° and 1.2× is **70.59% (168/238)** on Zurich and **61.25% (177/289)** on Zuchwil. Remove both split fields to return to MAD. For training, see the [historical split workflow](configs/README.md#train-on-the-historical-split).
 
 ## 🧪 Train your own models
 
